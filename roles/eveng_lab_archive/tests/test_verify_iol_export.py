@@ -89,6 +89,45 @@ class VerifyIolExportTests(unittest.TestCase):
         self.lab.write_text('<lab name="routing"/>')
         self.assertEqual(MODULE.verify(self.lab, self.state), (0, 0))
 
+    def test_saved_vpcs_configuration_must_match_the_export(self) -> None:
+        startup = self.state / "0" / LAB_ID / "1" / "startup.vpc"
+        startup.parent.mkdir(parents=True)
+        startup.write_bytes(b"ip 192.0.2.10/24\n")
+        for embedded in (None, b"ip 192.0.2.20/24\n", startup.read_bytes()):
+            with self.subTest(embedded=embedded):
+                self.write_lab(0, 2, set())
+                if embedded is not None:
+                    self.write_embedded_config(1, embedded)
+                if embedded == startup.read_bytes():
+                    MODULE.verify_vpcs(self.lab, self.state)
+                else:
+                    with self.assertRaisesRegex(ValueError, "PC-1 .*missing or stale"):
+                        MODULE.verify_vpcs(self.lab, self.state)
+
+    def test_multiple_vpcs_startup_files_are_ambiguous(self) -> None:
+        self.write_lab(0, 1, {1})
+        for tenant in ("0", "1"):
+            startup = self.state / tenant / LAB_ID / "1" / "startup.vpc"
+            startup.parent.mkdir(parents=True)
+            startup.write_bytes(b"ip 192.0.2.10/24\n")
+        with self.assertRaisesRegex(ValueError, "configuration path is invalid or ambiguous"):
+            MODULE.verify_vpcs(self.lab, self.state)
+
+    def test_missing_vpcs_configuration_does_not_emit_success_receipt(self) -> None:
+        self.write_lab(0, 1, set())
+        startup = self.state / "0" / LAB_ID / "1" / "startup.vpc"
+        startup.parent.mkdir(parents=True)
+        startup.write_bytes(b"ip 192.0.2.10/24\n")
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--lab", str(self.lab), "--node-state-root", str(self.state)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("saved VPCS startup configuration", result.stderr)
+        self.assertNotIn(MODULE.RECEIPT_PREFIX, result.stdout)
+
     def test_empty_nvram_is_not_accepted(self) -> None:
         self.write_lab(1, 0, {1})
         self.write_nvram(1)

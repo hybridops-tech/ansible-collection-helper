@@ -4,8 +4,9 @@
     eveng_lab_archive_config_search_roots: >-
       {{
         (
-          eveng_lab_archive_folders
-          | map('regex_replace', '^(.*)$', eveng_lab_archive_labs_root ~ '/\\1')
+          [eveng_lab_archive_labs_root]
+          | product(eveng_lab_archive_folders)
+          | map('join', '/')
           | list
         )
         if eveng_lab_archive_folders | length > 0
@@ -18,8 +19,16 @@
     patterns: "*.unl"
     file_type: file
     recurse: true
+    hidden: true
     follow: false
   register: eveng_lab_archive_config_lab_files
+
+- name: Require labs for saved-configuration capture
+  ansible.builtin.assert:
+    that:
+      - eveng_lab_archive_config_lab_files.skipped_paths | default({}) | length == 0
+      - eveng_lab_archive_config_lab_files.files | length > 0
+    fail_msg: "Could not read lab definitions for saved-configuration capture."
 
 - name: Select EVE-NG lab definitions
   ansible.builtin.set_fact:
@@ -37,7 +46,6 @@
     eveng_lab_archive_api_password: >-
       {{ lookup('env', eveng_lab_archive_api_password_env) | default('', true) }}
   no_log: true
-  when: eveng_lab_archive_config_labs | length > 0
 
 - name: Require EVE-NG API credential
   ansible.builtin.assert:
@@ -46,10 +54,8 @@
     fail_msg: >-
       {{ eveng_lab_archive_api_password_env }} is required to preserve saved
       EVE-NG device configurations
-  when: eveng_lab_archive_config_labs | length > 0
 
 - name: Authenticate to the local EVE-NG API
-  when: eveng_lab_archive_config_labs | length > 0
   block:
     - name: Request EVE-NG API session
       ansible.builtin.uri:
@@ -98,7 +104,6 @@
         use_proxy: false
       no_log: true
       failed_when: false
-      when: eveng_lab_archive_config_labs | length > 0
 
 - name: Publish saved-configuration capture result
   ansible.builtin.set_fact:

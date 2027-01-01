@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Recover stopped IOL startup configurations and verify the lab export."""
+"""Verify exported device configurations and recover stopped IOL configurations."""
 
 from __future__ import annotations
 
@@ -22,12 +22,12 @@ from xml.etree import ElementTree
 RECEIPT_PREFIX = "HYOPS_EVE_IOL_VERIFY_RECEIPT"
 
 
-def _lab_state(lab: Path):
+def _lab_state(lab: Path, kind: str = "iol"):
     root = ElementTree.parse(lab).getroot()
     nodes = [
         node
         for node in root.findall("./topology/nodes/node")
-        if node.get("type") == "iol"
+        if node.get("type") == kind
     ]
     lab_id = root.attrib["id"] if nodes else ""
     if nodes:
@@ -39,13 +39,13 @@ def _lab_state(lab: Path):
     return lab_id, nodes, configs
 
 
-def _node_state(node_state_root: Path, lab_id: str, node_id: str):
+def _node_state(node_state_root: Path, lab_id: str, node_id: str, pattern: str = "nvram_*"):
     if not node_id.isdecimal():
-        raise ValueError(f"invalid IOL node ID: {node_id}")
+        raise ValueError(f"invalid node ID: {node_id}")
 
     directories = []
-    nvram_files = []
-    invalid_nvram_entries = []
+    files = []
+    invalid_entries = []
     for tenant in node_state_root.iterdir():
         if not tenant.name.isdecimal() or not tenant.is_dir() or tenant.is_symlink():
             continue
@@ -53,12 +53,12 @@ def _node_state(node_state_root: Path, lab_id: str, node_id: str):
         if node_dir.is_symlink() or not node_dir.is_dir():
             continue
         directories.append(node_dir)
-        for path in node_dir.glob("nvram_*"):
+        for path in node_dir.glob(pattern):
             if path.is_file() and not path.is_symlink():
-                nvram_files.append(path)
+                files.append(path)
             else:
-                invalid_nvram_entries.append(path)
-    return directories, nvram_files, invalid_nvram_entries
+                invalid_entries.append(path)
+    return directories, files, invalid_entries
 
 
 def _config_bytes(config) -> bytes | None:
@@ -108,6 +108,18 @@ def verify(
     if missing:
         raise ValueError("IOL configuration export missing: " + ", ".join(missing))
     return expected, len(nodes)
+
+
+def verify_vpcs(lab: Path, node_state_root: Path) -> None:
+    lab_id, nodes, configs = _lab_state(lab, "vpcs")
+    for node in nodes:
+        node_id = node.attrib["id"]
+        _, startup_files, invalid_entries = _node_state(node_state_root, lab_id, node_id, "startup.vpc")
+        label = f"{node.get('name', node_id)} (id {node_id})"
+        if invalid_entries or len(startup_files) > 1:
+            raise ValueError(f"{label}: VPCS startup configuration path is invalid or ambiguous")
+        if startup_files and _config_bytes(configs.get(node_id)) != startup_files[0].read_bytes():
+            raise ValueError(f"{label}: saved VPCS startup configuration is missing or stale in the lab export")
 
 
 def recover(
@@ -230,6 +242,7 @@ def main() -> int:
                 validate_certs=args.validate_certs == "true",
             )
         expected, total = verify(args.lab, args.node_state_root, unconfigured_ids)
+        verify_vpcs(args.lab, args.node_state_root)
     except (
         OSError,
         KeyError,
@@ -237,7 +250,7 @@ def main() -> int:
         subprocess.TimeoutExpired,
         ElementTree.ParseError,
     ) as exc:
-        print(f"EVE-NG IOL export verification failed: {exc}", file=sys.stderr)
+        print(f"EVE-NG configuration export verification failed: {exc}", file=sys.stderr)
         return 1
     print(
         f"{RECEIPT_PREFIX} v=1 status=ok expected={expected} total={total} "

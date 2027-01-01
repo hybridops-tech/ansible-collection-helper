@@ -234,6 +234,63 @@
         that:
           - eveng_lab_archive_unquiesced_rejected | default(false)
 
+    - name: Export saved configurations from a selected folder
+      ansible.builtin.include_role:
+        name: hybridops.helper.eveng_lab_archive
+      vars:
+        eveng_lab_archive_action: export
+        eveng_lab_archive_labs_root: "{{ test_root }}"
+        eveng_lab_archive_folders: [student]
+        eveng_lab_archive_path: "{{ test_archive }}.selected"
+        eveng_lab_archive_remote_dir: "{{ test_root }}-staging"
+        eveng_lab_archive_node_state_root: "{{ test_node_state_root }}"
+        eveng_lab_archive_capture_device_configs: true
+        eveng_lab_archive_api_base_url: "http://127.0.0.1:{{ test_api_port }}"
+        eveng_lab_archive_api_password_env: USER
+
+    - name: Require capture for the selected lab
+      ansible.builtin.assert:
+        that:
+          - eveng_lab_archive_results.device_configs_captured is true
+          - eveng_lab_archive_results.device_config_labs == ['student/routing lab.unl']
+
+    - name: Record selected archive checksum
+      ansible.builtin.set_fact:
+        eveng_lab_archive_selected_checksum: "{{ eveng_lab_archive_results.sha256 }}"
+
+    - name: Reject capture when the selected folder cannot be read
+      block:
+        - name: Attempt capture from a missing folder
+          ansible.builtin.include_role:
+            name: hybridops.helper.eveng_lab_archive
+          vars:
+            eveng_lab_archive_action: export
+            eveng_lab_archive_labs_root: "{{ test_root }}"
+            eveng_lab_archive_folders: [missing]
+            eveng_lab_archive_path: "{{ test_archive }}.selected"
+            eveng_lab_archive_remote_dir: "{{ test_root }}-staging"
+            eveng_lab_archive_capture_device_configs: true
+      rescue:
+        - name: Require refusal before archive publication
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name is search('Require labs for saved-configuration capture')
+        - name: Record selected capture rejection
+          ansible.builtin.set_fact:
+            eveng_lab_archive_selected_rejected: true
+
+    - name: Check selected archive after rejected capture
+      ansible.builtin.stat:
+        path: "{{ test_archive }}.selected"
+        checksum_algorithm: sha256
+      register: eveng_lab_archive_selected_after_rejection
+
+    - name: Require the previous selected archive to remain intact
+      ansible.builtin.assert:
+        that:
+          - eveng_lab_archive_selected_rejected | default(false)
+          - eveng_lab_archive_selected_after_rejection.stat.checksum == eveng_lab_archive_selected_checksum
+
     - name: Export test lab
       ansible.builtin.include_role:
         name: hybridops.helper.eveng_lab_archive

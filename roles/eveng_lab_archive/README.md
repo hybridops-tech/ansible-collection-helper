@@ -25,7 +25,9 @@ eveng_lab_archive_api_password_env: EVENG_ADMIN_PASSWORD
 eveng_lab_archive_config_export_timeout_s: 300
 ```
 
-The role uses EVE-NG's local API. For stopped IOL nodes, it compares saved
+Capture requires readable lab definitions in the selected scope. The role
+uses EVE-NG's local API and verifies that exported VPCS configurations match
+the saved startup files. For stopped IOL nodes, it compares saved
 NVRAM with the embedded configuration and refreshes missing or stale content
 through that API. An existing embedded configuration is retained when the
 node has no new startup configuration. A node that has never produced NVRAM is
